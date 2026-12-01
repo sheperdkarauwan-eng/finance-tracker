@@ -862,7 +862,12 @@
     if(key !== LS_SHEET && typeof scheduleSheetSync === 'function') scheduleSheetSync();
   }
   function uid(){ return Date.now().toString(36) + Math.random().toString(36).slice(2,8); }
-  function todayStr(){ return new Date().toISOString().slice(0,10); }
+  // Local calendar date (toISOString would give UTC, which is a day behind in Italy just after midnight).
+  function localDateStr(d){
+    return d.getFullYear() + '-' + String(d.getMonth()+1).padStart(2,'0') + '-' + String(d.getDate()).padStart(2,'0');
+  }
+  function todayStr(){ return localDateStr(new Date()); }
+  function currentMonthKey(){ return todayStr().slice(0,7); }
 
   var state = {
     transactions: load(LS_TX, []),
@@ -1144,7 +1149,7 @@
       var monthLabel = new Date(mk+'-01').toLocaleDateString('en-US',{month:'long',year:'numeric'});
       var cur = computeMonthTotals(mk);
       var prev = computeMonthTotals(shiftMonth(mk,-1));
-      var isCurrentMonth = mk === new Date().toISOString().slice(0,7);
+      var isCurrentMonth = mk === currentMonthKey();
       var insights = computeInsights(mk, isCurrentMonth);
 
       var doc = new window.jspdf.jsPDF();
@@ -1627,9 +1632,8 @@
   function monthKey(d){ return d.slice(0,7); }
 
   function shiftMonth(mk, delta){
-    var d = new Date(mk+'-01');
-    d.setMonth(d.getMonth()+delta);
-    return d.toISOString().slice(0,7);
+    var parts = mk.split('-');
+    return localDateStr(new Date(+parts[0], +parts[1]-1+delta, 1)).slice(0,7);
   }
 
   function monthsBetween(a,b){
@@ -1843,7 +1847,7 @@
     updateRateLine();
     renderBalances();
     var now = new Date();
-    var curMonth = now.toISOString().slice(0,7);
+    var curMonth = currentMonthKey();
     var cur = computeMonthTotals(curMonth);
     var mIncome = cur.income, mExpense = cur.expense, catTotals = cur.catTotals;
     document.getElementById('mIncome').textContent = fmt(mIncome);
@@ -1892,7 +1896,7 @@
     var months=[];
     for(var i=5;i>=0;i--){
       var d = new Date(now.getFullYear(), now.getMonth()-i, 1);
-      months.push(d.toISOString().slice(0,7));
+      months.push(localDateStr(d).slice(0,7));
     }
     var incArr = months.map(function(mk){
       return state.transactions.filter(function(t){return t.type==='income' && monthKey(t.date)===mk;}).reduce(function(a,t){return a+t.amount;},0);
@@ -2033,7 +2037,7 @@
     var set = {};
     state.transactions.forEach(function(t){ set[monthKey(t.date)]=true; });
     state.savings.forEach(function(s){ set[monthKey(s.date)]=true; });
-    set[new Date().toISOString().slice(0,7)] = true;
+    set[currentMonthKey()] = true;
     return Object.keys(set).sort().reverse();
   }
 
@@ -2073,7 +2077,7 @@
   }
   document.getElementById('recapModeMonth').addEventListener('click', function(){ setRecapMode('month'); });
   document.getElementById('recapModeRange').addEventListener('click', function(){ setRecapMode('range'); });
-  document.getElementById('recapFrom').value = new Date().toISOString().slice(0,8)+'01';
+  document.getElementById('recapFrom').value = todayStr().slice(0,8)+'01';
   document.getElementById('recapTo').value = todayStr();
   document.getElementById('recapFrom').addEventListener('change', renderRecap);
   document.getElementById('recapTo').addEventListener('change', renderRecap);
@@ -2122,7 +2126,7 @@
     var mk = document.getElementById('recapMonth').value;
     var cur = computeMonthTotals(mk);
     var prev = computeMonthTotals(shiftMonth(mk,-1));
-    var isCurrentMonth = mk === new Date().toISOString().slice(0,7);
+    var isCurrentMonth = mk === currentMonthKey();
     renderInsightsInto('rInsights', mk, isCurrentMonth);
 
     document.getElementById('rIncome').textContent = fmt(cur.income);
@@ -3125,7 +3129,7 @@
   function renderBudgetInputs(){
     document.getElementById('setSalary').value = state.salary;
     var box = document.getElementById('budgetInputs');
-    var curMonth = new Date().toISOString().slice(0,7);
+    var curMonth = currentMonthKey();
     var catTotals = computeMonthTotals(curMonth).catTotals;
     box.innerHTML = CATEGORIES.map(function(c){
       return '<div class="brow"><span class="bl">'+icon(c.icon)+' '+c.label+'</span><input type="number" inputmode="decimal" step="1" min="0" id="budget_'+c.key+'" value="'+(state.budgets[c.key]||0)+'"></div>'+
@@ -3516,7 +3520,7 @@
     });
     XLSX.utils.book_append_sheet(wb, xlsxSheet(['Date', 'Type', 'Category', 'Amount', 'Account', 'Note', 'Source', 'Needs review'], txRows, [0], [3], [12, 9, 16, 11, 9, 32, 22, 12]), 'Transactions');
 
-    var curTotals = computeMonthTotals(new Date().toISOString().slice(0,7)).catTotals;
+    var curTotals = computeMonthTotals(currentMonthKey()).catTotals;
     var budgetRows = CATEGORIES.map(function(c){
       var b = state.budgets[c.key] || 0, spent = curTotals[c.key] || 0;
       return [c.label, b, spent, b > 0 ? b - spent : ''];
@@ -3545,6 +3549,20 @@
     }).catch(function(err){
       statusEl.textContent = 'Could not build the file: ' + (err && err.message ? err.message : 'unknown error');
     }).finally(function(){ btn.disabled = false; });
+  });
+
+  var lastAutoDate = todayStr();
+  document.addEventListener('visibilitychange', function(){
+    if(document.visibilityState !== 'visible') return;
+    var today = todayStr();
+    if(today === lastAutoDate) return;
+    ['dateInput', 'loanDate', 'tourDate', 'recapTo'].forEach(function(id){
+      var el = document.getElementById(id);
+      if(el && el.value === lastAutoDate) el.value = today;
+    });
+    lastAutoDate = today;
+    var active = document.querySelector('.view.active');
+    if(active && active.id === 'view-dashboard') renderDashboard();
   });
 
   // ---------- Init ----------
