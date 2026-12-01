@@ -1623,7 +1623,7 @@
     document.getElementById('categoryHint').style.display = 'none';
     setTxAccount('bank');
     toast(state.txType==='expense' ? 'Expense added' : 'Income added');
-    showView('dashboard');
+    window.scrollTo({ top: 0, behavior: 'smooth' });
   });
 
   // ---------- Dashboard ----------
