@@ -287,6 +287,12 @@
         <button class="btn-secondary" id="subsHomeManage" style="margin-top:12px;"><svg class="icon" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="17 1 21 5 17 9"/><path d="M3 11V9a4 4 0 0 1 4-4h14"/><polyline points="7 23 3 19 7 15"/><path d="M21 13v2a4 4 0 0 1-4 4H3"/></svg> Manage in Subs</button>
       </div>
 
+      <div class="card" id="abadiHomeCard">
+        <h2>AbadI pocket</h2>
+        <div class="budget-summary-line" id="abadiHomeSummary"></div>
+        <button class="btn-secondary" id="abadiHomeOpen" style="margin-top:12px;">Open AbadI</button>
+      </div>
+
       <div class="card">
         <h2>Expenses by category (this month)</h2>
         <div class="chart-box"><canvas id="chartCategory"></canvas></div>
@@ -591,6 +597,44 @@
       </div>
     </section>
 
+    <!-- ABADI (business pocket, kept apart from personal income and budgets) -->
+    <section class="view" id="view-abadi">
+      <div class="card">
+        <h2>AbadI pocket</h2>
+        <div class="balance-grid">
+          <div class="item net"><div class="label">In the pocket now</div><div class="value" id="abadiBalance">-</div></div>
+          <div class="item income"><div class="label">Sales</div><div class="value" id="abadiSales">-</div></div>
+          <div class="item expense"><div class="label">Costs</div><div class="value" id="abadiCosts">-</div></div>
+          <div class="item"><div class="label">Profit so far</div><div class="value" id="abadiProfit">-</div></div>
+          <div class="item"><div class="label">Still to give to charity</div><div class="value" id="abadiCharity">-</div></div>
+        </div>
+        <div class="rate-line" style="margin:8px 0 0;">Charity is 10% of sales. Profit is sales minus costs and charity already given.</div>
+      </div>
+
+      <div class="card">
+        <h2 id="abadiFormTitle">Add an entry</h2>
+        <div class="cat-grid" id="abadiTypeGrid"></div>
+        <div id="abadiTypeHint" style="font-size:11.5px;color:var(--muted);margin-top:8px;"></div>
+        <div id="abadiCatWrap">
+          <label for="abadiCat">Category</label>
+          <select id="abadiCat"></select>
+        </div>
+        <label for="abadiAmount">Amount (EUR)</label>
+        <input type="number" id="abadiAmount" inputmode="decimal" step="0.01" placeholder="0.00">
+        <label for="abadiDate">Date</label>
+        <input type="date" id="abadiDate">
+        <label for="abadiNote">Note (optional)</label>
+        <input type="text" id="abadiNote" placeholder="e.g. Ayah journal, 2 copies">
+        <button class="btn-primary" id="saveAbadi">Save</button>
+        <button class="btn-secondary" id="cancelEditAbadi" style="display:none;">Cancel edit</button>
+      </div>
+
+      <div class="card">
+        <h2>AbadI history</h2>
+        <div id="abadiHistoryList"></div>
+      </div>
+    </section>
+
     <!-- SUBSCRIPTIONS & UTILITIES -->
     <section class="view" id="view-subs">
       <div class="card">
@@ -847,6 +891,7 @@
   var LS_TOURS = 'pft_tours_v1';
   var LS_TOUR_ENTRIES = 'pft_tour_entries_v1';
   var LS_RECURRING = 'pft_recurring_v1';
+  var LS_ABADI = 'pft_abadi_entries_v1';
 
   var DEFAULT_BUDGETS = {};
   CATEGORIES.forEach(function(c){ DEFAULT_BUDGETS[c.key] = 0; });
@@ -885,6 +930,7 @@
     tours: load(LS_TOURS, []),
     tourEntries: load(LS_TOUR_ENTRIES, []),
     recurring: load(LS_RECURRING, []),
+    abadiEntries: load(LS_ABADI, []),
     currency: load(LS_CURR, 'EUR'),
     txType: 'expense',
     txAccount: 'bank',
@@ -934,6 +980,12 @@
       var sign = te.type === 'reimbursement' ? 1 : -1; // paying a tour expense out = -, getting reimbursed = +
       if(acct === 'cash') cash += sign * te.amount; else bank += sign * te.amount;
     });
+    // AbadI is its own pocket: only moves between it and the personal bank touch the bank balance.
+    state.abadiEntries.forEach(function(e){
+      if((e.createdAt || 0) < asOfTs) return;
+      if(e.type === 'topup') bank -= e.amount;
+      else if(e.type === 'draw') bank += e.amount;
+    });
     return { bank: bank, cash: cash };
   }
 
@@ -958,8 +1010,8 @@
   }
 
   // ---------- Navigation ----------
-  var views = ['dashboard','add','history','savings','loans','tours','subs','settings'];
-  var titles = {dashboard:['Dashboard','Your money, at a glance'], add:['Add transaction','Log income or an expense'], history:['History','All your transactions'], savings:['Savings','Money set aside'], loans:['Loans','Money out, and money back'], tours:['Tours','Advances you paid, and got back'], subs:['Subscriptions & Utilities','Recurring costs, tracked'], settings:['Settings','Rates, goal & backup']};
+  var views = ['dashboard','add','history','savings','loans','tours','subs','abadi','settings'];
+  var titles = {dashboard:['Dashboard','Your money, at a glance'], add:['Add transaction','Log income or an expense'], history:['History','All your transactions'], savings:['Savings','Money set aside'], loans:['Loans','Money out, and money back'], tours:['Tours','Advances you paid, and got back'], subs:['Subscriptions & Utilities','Recurring costs, tracked'], abadi:['AbadI','The business pocket'], settings:['Settings','Rates, goal & backup']};
 
   function showView(name){
     views.forEach(function(v){
@@ -976,6 +1028,7 @@
     if(name==='loans') renderLoans();
     if(name==='tours') renderTours();
     if(name==='subs') renderSubs();
+    if(name==='abadi') renderAbadi();
     if(name==='settings') renderSettings();
   }
   document.querySelectorAll('nav.bottom button').forEach(function(b){
@@ -1865,6 +1918,7 @@
     wireEditableBudgetRows(catTotals);
 
     renderSubsHomeCard();
+    renderAbadiHomeCard();
     renderReviewCard();
 
     // Category chart
@@ -2870,6 +2924,142 @@
     });
   }
 
+  // ---------- AbadI (business pocket) ----------
+  var ABADI_CHARITY_RATE = 0.10;
+  // dir is the effect on the pocket: 1 in, -1 out
+  var ABADI_TYPES = [
+    {key:'sale', label:'Sale', icon:'cart', dir:1, cats:['Journal','Voice to book','Other'], hint:'A customer paid you.'},
+    {key:'cost', label:'Cost', icon:'package', dir:-1, cats:['Printing','Shipping','Tools and hosting','Marketing','Payment fees','Other'], hint:'Something AbadI paid for.'},
+    {key:'charity', label:'Charity', icon:'heart', dir:-1, hint:'A donation made from the pocket.'},
+    {key:'topup', label:'From my bank', icon:'bank', dir:1, hint:'Your own money put into AbadI. Your personal bank balance goes down, but it is not counted as spending.'},
+    {key:'draw', label:'To my bank', icon:'wallet', dir:-1, hint:'Money taken out for yourself. Your personal bank balance goes up, but it is not counted as income.'},
+    {key:'opening', label:'Already there', icon:'check', dir:1, hint:'Money that was in the pocket before you started tracking.'}
+  ];
+  var ABADI_MAP = {};
+  ABADI_TYPES.forEach(function(t){ ABADI_MAP[t.key] = t; });
+  var abadiType = 'sale';
+  var editingAbadiId = null;
+
+  function abadiTotals(){
+    var r = { balance:0, sale:0, cost:0, charity:0, topup:0, draw:0, opening:0 };
+    state.abadiEntries.forEach(function(e){
+      if(!ABADI_MAP[e.type]) return;
+      r[e.type] += e.amount;
+      r.balance += ABADI_MAP[e.type].dir * e.amount;
+    });
+    r.toGive = Math.max(0, r.sale * ABADI_CHARITY_RATE - r.charity);
+    r.profit = r.sale - r.cost - r.charity;
+    return r;
+  }
+  function signedAmount(n){ return (n < 0 ? '\u2212' : '') + fmt(Math.abs(n)); }
+
+  function setAbadiType(type, cat){
+    abadiType = type;
+    var t = ABADI_MAP[type];
+    document.getElementById('abadiTypeGrid').innerHTML = ABADI_TYPES.map(function(x){
+      return '<div class="cat-btn'+(x.key===type ? ' active' : '')+'" role="button" tabindex="0" aria-pressed="'+(x.key===type)+'" data-type="'+x.key+'">'+icon(x.icon)+x.label+'</div>';
+    }).join('');
+    document.getElementById('abadiTypeHint').textContent = t.hint;
+    document.getElementById('abadiCatWrap').style.display = t.cats ? 'block' : 'none';
+    document.getElementById('abadiCat').innerHTML = (t.cats || []).map(function(c){ return '<option'+(c===cat ? ' selected' : '')+'>'+c+'</option>'; }).join('');
+  }
+  function pickAbadiType(ev){
+    var b = ev.target.closest('[data-type]');
+    if(b) setAbadiType(b.getAttribute('data-type'));
+  }
+  document.getElementById('abadiTypeGrid').addEventListener('click', pickAbadiType);
+  document.getElementById('abadiTypeGrid').addEventListener('keydown', function(ev){
+    if(ev.key==='Enter' || ev.key===' '){ ev.preventDefault(); pickAbadiType(ev); }
+  });
+
+  function resetAbadiForm(){
+    editingAbadiId = null;
+    document.getElementById('abadiFormTitle').textContent = 'Add an entry';
+    document.getElementById('saveAbadi').textContent = 'Save';
+    document.getElementById('cancelEditAbadi').style.display = 'none';
+    document.getElementById('abadiAmount').value = '';
+    document.getElementById('abadiNote').value = '';
+    document.getElementById('abadiDate').value = todayStr();
+  }
+  document.getElementById('cancelEditAbadi').addEventListener('click', resetAbadiForm);
+  setAbadiType('sale');
+  resetAbadiForm();
+
+  document.getElementById('saveAbadi').addEventListener('click', function(){
+    var amount = parseFloat(document.getElementById('abadiAmount').value);
+    if(isNaN(amount) || amount<=0){ toast('Enter a valid amount'); return; }
+    var fields = {
+      type: abadiType,
+      category: ABADI_MAP[abadiType].cats ? document.getElementById('abadiCat').value : '',
+      amount: amount,
+      date: document.getElementById('abadiDate').value || todayStr(),
+      note: document.getElementById('abadiNote').value.trim()
+    };
+    var existing = editingAbadiId && state.abadiEntries.find(function(e){ return e.id===editingAbadiId; });
+    if(existing) Object.assign(existing, fields);
+    else state.abadiEntries.push(Object.assign({ id: uid(), createdAt: Date.now() }, fields));
+    save(LS_ABADI, state.abadiEntries);
+    toast(existing ? 'Entry updated' : 'Saved to AbadI');
+    resetAbadiForm();
+    renderAbadi();
+  });
+
+  function renderAbadiHomeCard(){
+    var t = abadiTotals();
+    document.getElementById('abadiHomeSummary').textContent = state.abadiEntries.length
+      ? signedAmount(t.balance) + ' in the pocket \u00b7 ' + fmt(t.sale) + ' in sales'
+      : 'Nothing logged yet. Start with the money already in the pocket.';
+  }
+  document.getElementById('abadiHomeOpen').addEventListener('click', function(){ showView('abadi'); window.scrollTo(0, 0); });
+
+  function renderAbadi(){
+    var t = abadiTotals();
+    document.getElementById('abadiBalance').textContent = signedAmount(t.balance);
+    document.getElementById('abadiSales').textContent = fmt(t.sale);
+    document.getElementById('abadiCosts').textContent = fmt(t.cost);
+    document.getElementById('abadiProfit').textContent = signedAmount(t.profit);
+    document.getElementById('abadiCharity').textContent = fmt(t.toGive);
+
+    var box = document.getElementById('abadiHistoryList');
+    var list = state.abadiEntries.slice().sort(function(a,b){ return b.date.localeCompare(a.date) || (b.createdAt||0) - (a.createdAt||0); });
+    if(list.length===0){ box.innerHTML = '<div class="empty">Nothing logged yet</div>'; return; }
+    box.innerHTML = list.map(function(e){
+      var type = ABADI_MAP[e.type] || { label:e.type, icon:'package', dir:1 };
+      return '<div class="sav-item" data-id="'+e.id+'">'+
+        '<span>'+e.date+' \u00b7 '+icon(type.icon)+' '+escapeHtml(type.label)+(e.category ? ' \u00b7 '+escapeHtml(e.category) : '')+(e.note ? ' \u00b7 '+escapeHtml(e.note) : '')+'</span>'+
+        '<span class="amt '+(type.dir>0 ? 'pos' : 'neg')+'" style="white-space:nowrap;">'+(type.dir>0 ? '+' : '\u2212')+fmt(e.amount)+'</span>'+
+        '<button class="tx-del" data-id="'+e.id+'" aria-label="Delete">'+icon('x')+'</button>'+
+      '</div>';
+    }).join('');
+    box.querySelectorAll('.sav-item').forEach(function(row){
+      row.addEventListener('click', function(){
+        var e = state.abadiEntries.find(function(x){ return x.id===row.getAttribute('data-id'); });
+        if(!e) return;
+        editingAbadiId = e.id;
+        setAbadiType(e.type, e.category);
+        document.getElementById('abadiAmount').value = e.amount;
+        document.getElementById('abadiDate').value = e.date;
+        document.getElementById('abadiNote').value = e.note || '';
+        document.getElementById('abadiFormTitle').textContent = 'Edit entry';
+        document.getElementById('saveAbadi').textContent = 'Update';
+        document.getElementById('cancelEditAbadi').style.display = 'block';
+        document.getElementById('abadiFormTitle').scrollIntoView({ block:'center' });
+      });
+    });
+    box.querySelectorAll('.tx-del').forEach(function(btn){
+      btn.addEventListener('click', function(ev){
+        ev.stopPropagation();
+        if(!confirm('Delete this AbadI entry?')) return;
+        var id = btn.getAttribute('data-id');
+        state.abadiEntries = state.abadiEntries.filter(function(x){ return x.id!==id; });
+        save(LS_ABADI, state.abadiEntries);
+        if(editingAbadiId===id) resetAbadiForm();
+        toast('Deleted');
+        renderAbadi();
+      });
+    });
+  }
+
   // ---------- Subscriptions & Utilities ----------
   var subType = 'subscription';
   function setSubType(type){
@@ -3216,7 +3406,7 @@
   });
 
   document.getElementById('exportBtn').addEventListener('click', function(){
-    var data = { transactions: state.transactions, savings: state.savings, budgets: state.budgets, accounts: state.accounts, transfers: state.transfers, savingsAccounts: state.savingsAccounts, savingsAccountEntries: state.savingsAccountEntries, loanPeople: state.loanPeople, loanEntries: state.loanEntries, tours: state.tours, tourEntries: state.tourEntries, rate: state.rate };
+    var data = { transactions: state.transactions, savings: state.savings, budgets: state.budgets, accounts: state.accounts, transfers: state.transfers, savingsAccounts: state.savingsAccounts, savingsAccountEntries: state.savingsAccountEntries, loanPeople: state.loanPeople, loanEntries: state.loanEntries, tours: state.tours, tourEntries: state.tourEntries, abadiEntries: state.abadiEntries, rate: state.rate };
     document.getElementById('exportBox').value = JSON.stringify(data, null, 2);
     toast('Exported below — copy it somewhere safe');
   });
@@ -3234,6 +3424,7 @@
       if(data.loanEntries) { state.loanEntries = data.loanEntries; save(LS_LOAN_ENTRIES, state.loanEntries); }
       if(data.tours) { state.tours = data.tours; save(LS_TOURS, state.tours); }
       if(data.tourEntries) { state.tourEntries = data.tourEntries; save(LS_TOUR_ENTRIES, state.tourEntries); }
+      if(data.abadiEntries) { state.abadiEntries = data.abadiEntries; save(LS_ABADI, state.abadiEntries); }
       if(data.rate) { state.rate = data.rate; save(LS_RATE, state.rate); }
       toast('Data imported');
       renderSettings();
@@ -3254,6 +3445,7 @@
       localStorage.removeItem(LS_LOAN_ENTRIES);
       localStorage.removeItem(LS_TOURS);
       localStorage.removeItem(LS_TOUR_ENTRIES);
+      localStorage.removeItem(LS_ABADI);
       location.reload();
     }
   });
@@ -3353,7 +3545,11 @@
       transactions: state.transactions.map(function(t){
         var isExp = t.type==='expense';
         return [t.date, t.type, isExp ? (CAT_MAP[t.category] ? CAT_MAP[t.category].label : 'Uncategorized') : '', t.amount, t.account || 'bank', t.note || '', isExp ? '' : (t.source || 'Income'), t.needsReview ? 'yes' : '', t.id];
-      }),
+      // AbadI rows share the Transactions tab under their own types ("abadi sale", "abadi cost"...). The sheet's
+      // dashboard only counts "income" and "expense", so personal totals don't change and Code.gs needs no redeploy.
+      }).concat(state.abadiEntries.map(function(e){
+        return [e.date, 'abadi ' + e.type, e.category || '', e.amount, 'AbadI', e.note || '', '', '', e.id];
+      })),
       budgets: CATEGORIES.map(function(c){ return [c.label, state.budgets[c.key] || 0]; }).concat([['Uncategorized', 0]]),
       expected: state.expectedExpenses.map(function(e){ return [e.note, e.amount]; }),
       recurring: state.recurring.map(function(r){
@@ -3519,6 +3715,12 @@
       return [t.date, isExp ? 'Expense' : 'Income', isExp ? (CAT_MAP[t.category] ? CAT_MAP[t.category].label : 'Uncategorized') : '', t.amount, t.account === 'cash' ? 'Cash' : 'Bank', t.note || '', isExp ? '' : (t.source || 'Income'), t.needsReview ? 'yes' : ''];
     });
     XLSX.utils.book_append_sheet(wb, xlsxSheet(['Date', 'Type', 'Category', 'Amount', 'Account', 'Note', 'Source', 'Needs review'], txRows, [0], [3], [12, 9, 16, 11, 9, 32, 22, 12]), 'Transactions');
+
+    var abadiRows = state.abadiEntries.slice().sort(function(a,b){ return b.date.localeCompare(a.date); }).map(function(e){
+      var type = ABADI_MAP[e.type] || { label:e.type, dir:1 };
+      return [e.date, type.label, e.category || '', type.dir * e.amount, e.note || ''];
+    });
+    XLSX.utils.book_append_sheet(wb, xlsxSheet(['Date', 'Type', 'Category', 'Change in pocket', 'Note'], abadiRows, [0], [3], [12, 16, 18, 16, 32]), 'AbadI');
 
     var curTotals = computeMonthTotals(currentMonthKey()).catTotals;
     var budgetRows = CATEGORIES.map(function(c){
